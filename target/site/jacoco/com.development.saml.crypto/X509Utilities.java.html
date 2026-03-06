@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>X509Utilities.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Custom_SAML_Developement</a> &gt; <a href="index.source.html" class="el_package">com.development.saml.crypto</a> &gt; <span class="el_source">X509Utilities.java</span></div><h1>X509Utilities.java</h1><pre class="source lang-java linenums">package com.development.saml.crypto;
+
+
+import jakarta.xml.bind.DatatypeConverter;
+import lombok.SneakyThrows;
+import org.bouncycastle.openssl.PEMKeyPair;
+import org.bouncycastle.openssl.PEMParser;
+import org.bouncycastle.openssl.jcajce.JcaPEMKeyConverter;
+
+import java.io.ByteArrayInputStream;
+import java.io.CharArrayReader;
+import java.security.KeyPair;
+import java.security.PrivateKey;
+import java.security.cert.CertificateException;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+
+public class X509Utilities {
+
+    public static final String BEGIN_CERT = &quot;-----BEGIN CERTIFICATE-----\n&quot;;
+    public static final String END_CERT = &quot;-----END CERTIFICATE-----&quot;;
+    public static final String BEGIN_KEY = &quot;-----BEGIN RSA PRIVATE KEY-----\n&quot;;
+    public static final String END_KEY = &quot;-----END RSA PRIVATE KEY-----&quot;;
+
+    private X509Utilities() {
+    }
+
+    public static byte[] getDER(String pem) {
+<span class="nc" id="L29">        String data = keyCleanup(pem);</span>
+
+<span class="nc" id="L31">        return DatatypeConverter.parseBase64Binary(data);</span>
+    }
+
+    private static String keyCleanup(String pem) {
+<span class="nc" id="L35">        return pem</span>
+<span class="nc" id="L36">                .replace(BEGIN_CERT, &quot;&quot;)</span>
+<span class="nc" id="L37">                .replace(END_CERT, &quot;&quot;)</span>
+<span class="nc" id="L38">                .replace(BEGIN_KEY, &quot;&quot;)</span>
+<span class="nc" id="L39">                .replace(END_KEY, &quot;&quot;)</span>
+<span class="nc" id="L40">                .replace(&quot;\n&quot;, &quot;&quot;)</span>
+<span class="nc" id="L41">                .trim();</span>
+    }
+
+    public static X509Certificate getCertificate(byte[] der) throws CertificateException {
+<span class="nc" id="L45">        CertificateFactory factory = CertificateFactory.getInstance(&quot;X.509&quot;);</span>
+<span class="nc" id="L46">        return (X509Certificate) factory.generateCertificate(new ByteArrayInputStream(der));</span>
+    }
+
+<span class="nc" id="L49">    @SneakyThrows</span>
+    public static PrivateKey readPrivateKey(String pem) {
+<span class="nc" id="L51">        PEMParser parser = new PEMParser(new CharArrayReader(pem.toCharArray()));</span>
+<span class="nc" id="L52">        Object obj = parser.readObject();</span>
+<span class="nc" id="L53">        parser.close();</span>
+<span class="nc" id="L54">        JcaPEMKeyConverter converter = new JcaPEMKeyConverter().setProvider(&quot;BC&quot;);</span>
+<span class="nc" id="L55">        PEMKeyPair ukp = (PEMKeyPair) obj;</span>
+<span class="nc" id="L56">        KeyPair kp = converter.getKeyPair(ukp);</span>
+<span class="nc" id="L57">        return kp.getPrivate();</span>
+    }
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

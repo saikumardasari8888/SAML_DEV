@@ -1,0 +1,617 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DefaultSAMLService.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Custom_SAML_Developement</a> &gt; <a href="index.source.html" class="el_package">com.development.saml.service</a> &gt; <span class="el_source">DefaultSAMLService.java</span></div><h1>DefaultSAMLService.java</h1><pre class="source lang-java linenums">package com.development.saml.service;
+
+import com.development.saml.crypto.KeyStoreLocator;
+import com.development.saml.crypto.X509Utilities;
+import com.development.saml.model.*;
+import com.development.saml.parser.EncodingUtils;
+import com.development.saml.parser.OpenSamlVelocityEngine;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.SneakyThrows;
+import net.shibboleth.shared.resolver.CriteriaSet;
+import net.shibboleth.shared.xml.SerializeSupport;
+import net.shibboleth.shared.xml.impl.BasicParserPool;
+import org.apache.commons.io.IOUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.text.StringEscapeUtils;
+import org.opensaml.core.config.ConfigurationService;
+import org.opensaml.core.config.InitializationService;
+import org.opensaml.core.criterion.EntityIdCriterion;
+import org.opensaml.core.xml.XMLObject;
+import org.opensaml.core.xml.config.XMLObjectProviderRegistry;
+import org.opensaml.core.xml.config.XMLObjectProviderRegistrySupport;
+import org.opensaml.core.xml.io.Marshaller;
+import org.opensaml.core.xml.io.UnmarshallerFactory;
+import org.opensaml.core.xml.schema.XSString;
+import org.opensaml.core.xml.schema.impl.XSStringBuilder;
+import org.opensaml.core.xml.util.XMLObjectSupport;
+import org.opensaml.saml.common.SAMLVersion;
+import org.opensaml.saml.common.SignableSAMLObject;
+import org.opensaml.saml.common.xml.SAMLConstants;
+import org.opensaml.saml.ext.saml2mdui.Description;
+import org.opensaml.saml.ext.saml2mdui.DisplayName;
+import org.opensaml.saml.ext.saml2mdui.Logo;
+import org.opensaml.saml.ext.saml2mdui.UIInfo;
+import org.opensaml.saml.saml2.core.*;
+import org.opensaml.saml.saml2.metadata.*;
+import org.opensaml.saml.saml2.metadata.Extensions;
+import org.opensaml.saml.security.impl.SAMLSignatureProfileValidator;
+import org.opensaml.security.credential.Credential;
+import org.opensaml.security.credential.UsageType;
+import org.opensaml.security.credential.impl.KeyStoreCredentialResolver;
+import org.opensaml.security.criteria.UsageCriterion;
+import org.opensaml.security.x509.BasicX509Credential;
+import org.opensaml.xmlsec.SignatureSigningParameters;
+import org.opensaml.xmlsec.config.impl.DefaultSecurityConfigurationBootstrap;
+import org.opensaml.xmlsec.keyinfo.KeyInfoGenerator;
+import org.opensaml.xmlsec.keyinfo.NamedKeyInfoGeneratorManager;
+import org.opensaml.xmlsec.keyinfo.impl.X509KeyInfoGeneratorFactory;
+import org.opensaml.xmlsec.signature.Signature;
+import org.opensaml.xmlsec.signature.X509Certificate;
+import org.opensaml.xmlsec.signature.support.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+
+import javax.xml.namespace.QName;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.StringWriter;
+import java.net.URI;
+import java.nio.charset.Charset;
+import java.security.KeyStore;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import static com.development.saml.parser.EncodingUtils.deflatedBase64encoded;
+import static java.lang.Boolean.FALSE;
+import static java.lang.Boolean.TRUE;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.opensaml.saml.common.xml.SAMLConstants.SAML20P_NS;
+import static org.opensaml.saml.common.xml.SAMLConstants.SAML2_POST_BINDING_URI;
+
+
+public class DefaultSAMLService implements SAMLService {
+
+    static {
+<span class="nc" id="L83">        java.security.Security.addProvider(</span>
+                new org.bouncycastle.jce.provider.BouncyCastleProvider()
+        );
+    }
+
+    public static final String authnContextClassRefPassword = AuthnContext.PASSWORD_AUTHN_CTX;
+    public static final String authnContextClassRefUnspecified = AuthnContext.UNSPECIFIED_AUTHN_CTX;
+
+<span class="nc" id="L91">    private static final Logger LOG = LoggerFactory.getLogger(DefaultSAMLService.class);</span>
+
+<span class="nc" id="L93">    private final OpenSamlVelocityEngine velocityEngine = new OpenSamlVelocityEngine();</span>
+<span class="nc" id="L94">    private final SAMLSignatureProfileValidator samlSignatureProfileValidator = new SAMLSignatureProfileValidator();</span>
+    private final BasicParserPool parserPool;
+//    private final Map&lt;String, SAMLServiceProvider&gt; serviceProviders = new HashMap&lt;&gt;();
+    private final SAMLConfiguration configuration;
+<span class="nc" id="L98">    private final Duration skewTime = Duration.ofMinutes(5);</span>
+    private final Credential signingCredential;
+
+<span class="nc" id="L101">    @SneakyThrows</span>
+<span class="nc" id="L102">    public DefaultSAMLService(SAMLConfiguration configuration) {</span>
+<span class="nc" id="L103">        SAMLIdentityProvider identityProvider = configuration.getIdentityProvider();</span>
+<span class="nc" id="L104">        String entityId = identityProvider.getEntityId();</span>
+<span class="nc" id="L105">        String secret = &quot;secret&quot;;</span>
+<span class="nc" id="L106">        KeyStore keyStore = KeyStoreLocator.createKeyStore(secret);</span>
+<span class="nc" id="L107">        KeyStoreCredentialResolver resolver = new KeyStoreCredentialResolver(keyStore, Map.of(entityId, secret), UsageType.SIGNING);</span>
+<span class="nc" id="L108">        this.signingCredential = resolver.resolveSingle(new CriteriaSet(new EntityIdCriterion(entityId), new UsageCriterion(UsageType.SIGNING)));</span>
+
+<span class="nc" id="L110">        this.parserPool = new BasicParserPool();</span>
+<span class="nc" id="L111">        this.configuration = configuration;</span>
+        //Must first bootstrap before we can parse service-providers
+<span class="nc" id="L113">        bootstrap();</span>
+        //Prevent null-pointer when the SP is down, will lazily retry when actually using this SP
+//        configuration.getServiceProviders()
+//                .forEach(serviceProvider -&gt; this.serviceProviders.put(
+//                        serviceProvider.getEntityId(),
+//                        this.resolveSigningCredential(serviceProvider)));
+<span class="nc" id="L119">    }</span>
+
+<span class="nc" id="L121">    @SneakyThrows</span>
+    private void bootstrap() {
+<span class="nc" id="L123">        parserPool.setMaxPoolSize(50);</span>
+<span class="nc" id="L124">        parserPool.setCoalescing(true);</span>
+<span class="nc" id="L125">        parserPool.setExpandEntityReferences(false);</span>
+<span class="nc" id="L126">        parserPool.setIgnoreComments(true);</span>
+<span class="nc" id="L127">        parserPool.setIgnoreElementContentWhitespace(true);</span>
+<span class="nc" id="L128">        parserPool.setNamespaceAware(true);</span>
+<span class="nc" id="L129">        parserPool.setSchema(null);</span>
+<span class="nc" id="L130">        parserPool.setDTDValidating(false);</span>
+<span class="nc" id="L131">        parserPool.setXincludeAware(false);</span>
+
+<span class="nc" id="L133">        Map&lt;String, Object&gt; builderAttributes = new HashMap&lt;&gt;();</span>
+<span class="nc" id="L134">        parserPool.setBuilderAttributes(builderAttributes);</span>
+
+<span class="nc" id="L136">        Map&lt;String, Boolean&gt; parserBuilderFeatures = getParserBuilderFeatures();</span>
+<span class="nc" id="L137">        parserPool.setBuilderFeatures(parserBuilderFeatures);</span>
+
+<span class="nc" id="L139">        parserPool.initialize();</span>
+
+<span class="nc" id="L141">        InitializationService.initialize();</span>
+
+<span class="nc" id="L143">        synchronized (ConfigurationService.class) {</span>
+<span class="nc" id="L144">            XMLObjectProviderRegistry registry = ConfigurationService.get(XMLObjectProviderRegistry.class);</span>
+<span class="nc" id="L145">            registry.setParserPool(parserPool);</span>
+<span class="nc" id="L146">        }</span>
+<span class="nc" id="L147">    }</span>
+
+    private UnmarshallerFactory getUnmarshallerFactory() {
+<span class="nc" id="L150">        return XMLObjectProviderRegistrySupport.getUnmarshallerFactory();</span>
+    }
+
+    private static Map&lt;String, Boolean&gt; getParserBuilderFeatures() {
+<span class="nc" id="L154">        Map&lt;String, Boolean&gt; parserBuilderFeatures = new HashMap&lt;&gt;();</span>
+<span class="nc" id="L155">        parserBuilderFeatures.put(&quot;http://apache.org/xml/features/disallow-doctype-decl&quot;, TRUE);</span>
+<span class="nc" id="L156">        parserBuilderFeatures.put(&quot;http://javax.xml.XMLConstants/feature/secure-processing&quot;, TRUE);</span>
+<span class="nc" id="L157">        parserBuilderFeatures.put(&quot;http://xml.org/sax/features/external-general-entities&quot;, FALSE);</span>
+<span class="nc" id="L158">        parserBuilderFeatures.put(&quot;http://apache.org/xml/features/validation/schema/normalized-value&quot;, FALSE);</span>
+<span class="nc" id="L159">        parserBuilderFeatures.put(&quot;http://xml.org/sax/features/external-parameter-entities&quot;, FALSE);</span>
+<span class="nc" id="L160">        parserBuilderFeatures.put(&quot;http://apache.org/xml/features/dom/defer-node-expansion&quot;, FALSE);</span>
+<span class="nc" id="L161">        return parserBuilderFeatures;</span>
+    }
+
+<span class="nc" id="L164">    @SneakyThrows</span>
+    private void validateSignature(SignableSAMLObject target, Credential credential, boolean signatureRequired) {
+<span class="nc" id="L166">        Signature signature = target.getSignature();</span>
+<span class="nc bnc" id="L167" title="All 2 branches missed.">        if (signature == null) {</span>
+<span class="nc bnc" id="L168" title="All 2 branches missed.">            if (signatureRequired) {</span>
+<span class="nc" id="L169">                throw new SignatureException(&quot;Signature element not found.&quot;);</span>
+            }
+        } else {
+            //The docs state that implementations of SignaturePrevalidator do NOT perform the actual cryptographic validation of the signature against key material.
+<span class="nc" id="L173">            this.samlSignatureProfileValidator.validate(signature);</span>
+            //For the actual cryptographic validation.
+<span class="nc" id="L175">            SignatureValidator.validate(signature, credential);</span>
+        }
+<span class="nc" id="L177">    }</span>
+
+//    private SAMLServiceProvider getSAMLServiceProvider(String entityId) {
+//        return this.serviceProviders
+//                .computeIfAbsent(entityId, key -&gt; this.resolveSigningCredential(
+//                        this.configuration.getServiceProviders().stream()
+//                                .filter(samlServiceProvider -&gt; samlServiceProvider.getEntityId().equals(entityId))
+//                                .findFirst()
+//                                .orElseThrow(() -&gt; new IllegalArgumentException(&quot;Unknown SP entity: &quot; + entityId))));
+//    }
+
+<span class="nc" id="L188">    @SneakyThrows</span>
+    private XMLObject parseXMLObject(String xml, boolean encoded, boolean deflated) {
+<span class="nc bnc" id="L190" title="All 2 branches missed.">        if (encoded) {</span>
+<span class="nc" id="L191">            xml = EncodingUtils.samlDecode(xml, deflated);</span>
+        }
+<span class="nc" id="L193">        Document document = this.parserPool.parse(new ByteArrayInputStream(xml.getBytes()));</span>
+<span class="nc" id="L194">        Element element = document.getDocumentElement();</span>
+<span class="nc" id="L195">        return getUnmarshallerFactory().getUnmarshaller(element).unmarshall(element);</span>
+    }
+
+//    @Override
+//    @SneakyThrows
+//    public AuthnRequest parseAuthnRequest(String xml, boolean encoded, boolean deflated) {
+//        AuthnRequest authnRequest = (AuthnRequest) parseXMLObject(xml, encoded, deflated);
+//        SAMLServiceProvider serviceProvider = this.getSAMLServiceProvider(authnRequest.getIssuer().getValue());
+//        if (!serviceProvider.getAcsLocation().equalsIgnoreCase(authnRequest.getAssertionConsumerServiceURL())) {
+//            throw new IllegalArgumentException(String.format(&quot;ACS locations (%s, %s) does not match&quot;, serviceProvider.getAcsLocation(),
+//                    authnRequest.getAssertionConsumerServiceURL()));
+//        }
+//        this.validateSignature(authnRequest, serviceProvider.getCredential(), this.configuration.isRequiresSignedAuthnRequest());
+//        return authnRequest;
+//    }
+
+//    @SneakyThrows
+//    @Override
+//    public String createAuthnRequest(SAMLServiceProvider serviceProvider,
+//                                     String destination,
+//                                     boolean signRequest,
+//                                     boolean forceAuthn,
+//                                     String authnContextClassRef) {
+//        AuthnRequest authnRequest = buildSAMLObject(AuthnRequest.class);
+//        authnRequest.setAssertionConsumerServiceURL(serviceProvider.getAcsLocation());
+//        authnRequest.setDestination(destination);
+//        authnRequest.setForceAuthn(forceAuthn);
+//        authnRequest.setID(&quot;A&quot; + UUID.randomUUID());
+//        authnRequest.setIsPassive(false);
+//        authnRequest.setIssueInstant(Instant.now());
+//        authnRequest.setProtocolBinding(SAMLConstants.SAML2_POST_BINDING_URI);
+//        authnRequest.setVersion(SAMLVersion.VERSION_20);
+//
+//        Issuer issuer = buildSAMLObject(Issuer.class);
+//        issuer.setValue(serviceProvider.getEntityId());
+//        authnRequest.setIssuer(issuer);
+//
+//        if (StringUtils.isNotEmpty(authnContextClassRef)) {
+//            RequestedAuthnContext requestedAuthnContext = buildSAMLObject(RequestedAuthnContext.class);
+//            AuthnContextClassRef newAuthnContextClassRef = buildSAMLObject(AuthnContextClassRef.class);
+//            newAuthnContextClassRef.setURI(authnContextClassRef);
+//            requestedAuthnContext.getAuthnContextClassRefs().add(newAuthnContextClassRef);
+//            authnRequest.setRequestedAuthnContext(requestedAuthnContext);
+//        }
+//
+//        if (signRequest) {
+//            this.signObject(authnRequest, serviceProvider.getCredential());
+//        }
+//
+//        Element element = XMLObjectSupport.marshall(authnRequest);
+//        String samlAuthnRequest = SerializeSupport.nodeToString(element);
+//        return deflatedBase64encoded(samlAuthnRequest);
+//    }
+
+    @Override
+<span class="nc" id="L250">    @SneakyThrows</span>
+    public Response parseResponse(String xml) {
+<span class="nc" id="L252">        Response response = (Response) parseXMLObject(xml, true, false);</span>
+<span class="nc" id="L253">        this.validateSignature(response, this.signingCredential, this.configuration.isRequiresSignedResponse());</span>
+<span class="nc" id="L254">        return response;</span>
+    }
+
+    @Override
+    public AuthnRequest parseAuthnRequest(String xml, boolean encoded, boolean deflated) {
+<span class="nc" id="L259">        return null;</span>
+    }
+
+    private KeyInfoGenerator getKeyInfoGenerator(Credential credential) {
+        NamedKeyInfoGeneratorManager manager = DefaultSecurityConfigurationBootstrap
+<span class="nc" id="L264">                .buildBasicKeyInfoGeneratorManager();</span>
+<span class="nc" id="L265">        return manager.getDefaultManager().getFactory(credential).newInstance();</span>
+    }
+
+<span class="nc" id="L268">    @SneakyThrows</span>
+    protected void signObject(SignableSAMLObject signable,
+                              Credential credential) {
+<span class="nc" id="L271">        Signature signature = buildSAMLObject(Signature.class);</span>
+<span class="nc" id="L272">        signable.setSignature(signature);</span>
+
+<span class="nc" id="L274">        SignatureSigningParameters signingParameters = new SignatureSigningParameters();</span>
+<span class="nc" id="L275">        signingParameters.setSigningCredential(credential);</span>
+<span class="nc" id="L276">        signingParameters.setKeyInfoGenerator(getKeyInfoGenerator(credential));</span>
+<span class="nc" id="L277">        signingParameters.setSignatureAlgorithm(SignatureConstants.ALGO_ID_SIGNATURE_RSA_SHA512);</span>
+<span class="nc" id="L278">        signingParameters.setSignatureCanonicalizationAlgorithm(SignatureConstants.ALGO_ID_C14N_EXCL_OMIT_COMMENTS);</span>
+<span class="nc" id="L279">        signingParameters.setSignatureReferenceDigestMethod(SignatureConstants.ALGO_ID_DIGEST_SHA512);</span>
+
+<span class="nc" id="L281">        SignatureSupport.prepareSignatureParams(signature, signingParameters);</span>
+<span class="nc" id="L282">        Marshaller marshaller = XMLObjectProviderRegistrySupport.getMarshallerFactory().getMarshaller(signable);</span>
+<span class="nc" id="L283">        marshaller.marshall(signable);</span>
+<span class="nc" id="L284">        Signer.signObject(signature);</span>
+<span class="nc" id="L285">    }</span>
+
+<span class="nc" id="L287">    @SneakyThrows</span>
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private &lt;T extends XMLObject&gt; T buildSAMLObject(final Class&lt;T&gt; clazz) {
+<span class="nc" id="L290">        QName defaultElementName = (QName) clazz.getDeclaredField(&quot;DEFAULT_ELEMENT_NAME&quot;).get(null);</span>
+<span class="nc" id="L291">        return (T) XMLObjectProviderRegistrySupport.getBuilderFactory().getBuilder(defaultElementName).buildObject(defaultElementName);</span>
+    }
+
+<span class="nc" id="L294">    @SneakyThrows</span>
+    @Override
+    public void sendResponse(String spEntityID,
+                             String inResponseTo,
+                             String nameId,
+                             SAMLStatus status,
+                             String relayState,
+                             String optionalMessage,
+                             String authnContextClassRefValue,
+                             List&lt;SAMLAttribute&gt; samlAttributes,
+                             HttpServletResponse servletResponse) {
+//        SAMLServiceProvider serviceProvider = this.getSAMLServiceProvider(spEntityID);
+
+<span class="nc" id="L307">        Instant now = Instant.now();</span>
+<span class="nc" id="L308">        Instant notOnOrAfter = now.plus(skewTime);</span>
+<span class="nc" id="L309">        Instant notBefore = now.minus(skewTime);</span>
+        //Very cumbersome Open-SAML interface, can't be helped
+<span class="nc" id="L311">        Response response = buildSAMLObject(Response.class);</span>
+//        String acsLocation = serviceProvider.getAcsLocation();
+//        response.setDestination(acsLocation);
+<span class="nc" id="L314">        response.setID(&quot;RP&quot; + UUID.randomUUID());</span>
+<span class="nc" id="L315">        response.setInResponseTo(inResponseTo);</span>
+<span class="nc" id="L316">        response.setIssueInstant(now);</span>
+
+<span class="nc" id="L318">        Issuer issuer = buildSAMLObject(Issuer.class);</span>
+<span class="nc" id="L319">        String idpEntityID = this.configuration.getIdentityProvider().getEntityId();</span>
+<span class="nc" id="L320">        issuer.setValue(idpEntityID);</span>
+<span class="nc" id="L321">        issuer.setFormat(NameIDType.ENTITY);</span>
+<span class="nc" id="L322">        response.setIssuer(issuer);</span>
+<span class="nc" id="L323">        response.setVersion(SAMLVersion.VERSION_20);</span>
+
+<span class="nc" id="L325">        Status newStatus = buildSAMLObject(Status.class);</span>
+<span class="nc" id="L326">        StatusCode statusCode = buildSAMLObject(StatusCode.class);</span>
+<span class="nc bnc" id="L327" title="All 2 branches missed.">        if (status.equals(SAMLStatus.NO_AUTHN_CONTEXT)) {</span>
+<span class="nc" id="L328">            statusCode.setValue(StatusCode.RESPONDER);</span>
+<span class="nc" id="L329">            StatusCode innerStatusCode = buildSAMLObject(StatusCode.class);</span>
+<span class="nc" id="L330">            innerStatusCode.setValue(SAMLStatus.NO_AUTHN_CONTEXT.getStatus());</span>
+<span class="nc" id="L331">            statusCode.setStatusCode(innerStatusCode);</span>
+<span class="nc" id="L332">        } else {</span>
+<span class="nc" id="L333">            statusCode.setValue(status.getStatus());</span>
+        }
+<span class="nc" id="L335">        newStatus.setStatusCode(statusCode);</span>
+<span class="nc bnc" id="L336" title="All 2 branches missed.">        if (StringUtils.isNotEmpty(optionalMessage)) {</span>
+<span class="nc" id="L337">            StatusMessage statusMessage = buildSAMLObject(StatusMessage.class);</span>
+<span class="nc" id="L338">            statusMessage.setValue(optionalMessage);</span>
+<span class="nc" id="L339">            newStatus.setStatusMessage(statusMessage);</span>
+
+<span class="nc" id="L341">            StatusDetail statusDetail = buildSAMLObject(StatusDetail.class);</span>
+<span class="nc" id="L342">            XSStringBuilder stringBuilder = (XSStringBuilder) XMLObjectProviderRegistrySupport.getBuilderFactory().getBuilder(XSString.TYPE_NAME);</span>
+<span class="nc" id="L343">            XSString stringValue = stringBuilder.buildObject(AttributeValue.DEFAULT_ELEMENT_NAME, XSString.TYPE_NAME);</span>
+<span class="nc" id="L344">            stringValue.setValue(optionalMessage);</span>
+<span class="nc" id="L345">            statusDetail.getUnknownXMLObjects().add(stringValue);</span>
+<span class="nc" id="L346">            newStatus.setStatusDetail(statusDetail);</span>
+        }
+<span class="nc" id="L348">        response.setStatus(newStatus);</span>
+
+<span class="nc bnc" id="L350" title="All 2 branches missed.">        if (status.equals(SAMLStatus.SUCCESS)) {</span>
+<span class="nc" id="L351">            Assertion assertion = buildSAMLObject(Assertion.class);</span>
+            // Can't re-use, because it is already the child of another XML Object
+<span class="nc" id="L353">            Issuer newIssuer = buildSAMLObject(Issuer.class);</span>
+<span class="nc" id="L354">            newIssuer.setValue(idpEntityID);</span>
+<span class="nc" id="L355">            newIssuer.setFormat(NameIDType.ENTITY);</span>
+<span class="nc" id="L356">            assertion.setIssuer(newIssuer);</span>
+<span class="nc" id="L357">            assertion.setID(&quot;A&quot; + UUID.randomUUID());</span>
+<span class="nc" id="L358">            assertion.setIssueInstant(now);</span>
+<span class="nc" id="L359">            assertion.setVersion(SAMLVersion.VERSION_20);</span>
+
+<span class="nc" id="L361">            Subject subject = buildSAMLObject(Subject.class);</span>
+<span class="nc" id="L362">            NameID nameID = buildSAMLObject(NameID.class);</span>
+<span class="nc" id="L363">            nameID.setValue(nameId);</span>
+<span class="nc" id="L364">            nameID.setFormat(NameIDType.PERSISTENT);</span>
+<span class="nc" id="L365">            subject.setNameID(nameID);</span>
+
+<span class="nc" id="L367">            SubjectConfirmation subjectConfirmation = buildSAMLObject(SubjectConfirmation.class);</span>
+<span class="nc" id="L368">            subjectConfirmation.setMethod(SubjectConfirmation.METHOD_BEARER);</span>
+<span class="nc" id="L369">            SubjectConfirmationData subjectConfirmationData = buildSAMLObject(SubjectConfirmationData.class);</span>
+<span class="nc" id="L370">            subjectConfirmationData.setInResponseTo(inResponseTo);</span>
+<span class="nc" id="L371">            subjectConfirmationData.setNotOnOrAfter(notOnOrAfter);</span>
+<span class="nc" id="L372">            subjectConfirmationData.setNotBefore(notBefore);</span>
+//            subjectConfirmationData.setRecipient(acsLocation);
+<span class="nc" id="L374">            subjectConfirmation.setSubjectConfirmationData(subjectConfirmationData);</span>
+<span class="nc" id="L375">            subject.getSubjectConfirmations().add(subjectConfirmation);</span>
+<span class="nc" id="L376">            assertion.setSubject(subject);</span>
+
+<span class="nc" id="L378">            Conditions conditions = buildSAMLObject(Conditions.class);</span>
+<span class="nc" id="L379">            conditions.setNotBefore(notBefore);</span>
+<span class="nc" id="L380">            conditions.setNotOnOrAfter(notOnOrAfter);</span>
+<span class="nc" id="L381">            AudienceRestriction audienceRestriction = buildSAMLObject(AudienceRestriction.class);</span>
+<span class="nc" id="L382">            Audience audience = buildSAMLObject(Audience.class);</span>
+<span class="nc" id="L383">            audience.setURI(spEntityID);</span>
+<span class="nc" id="L384">            audienceRestriction.getAudiences().add(audience);</span>
+<span class="nc" id="L385">            conditions.getAudienceRestrictions().add(audienceRestriction);</span>
+<span class="nc" id="L386">            assertion.setConditions(conditions);</span>
+
+<span class="nc" id="L388">            AuthnStatement authnStatement = buildSAMLObject(AuthnStatement.class);</span>
+<span class="nc" id="L389">            authnStatement.setAuthnInstant(now);</span>
+<span class="nc" id="L390">            authnStatement.setSessionIndex(&quot;IDX&quot; + UUID.randomUUID());</span>
+<span class="nc" id="L391">            authnStatement.setSessionNotOnOrAfter(notOnOrAfter);</span>
+
+<span class="nc" id="L393">            AuthnContext authnContext = buildSAMLObject(AuthnContext.class);</span>
+<span class="nc" id="L394">            AuthnContextClassRef authnContextClassRef = buildSAMLObject(AuthnContextClassRef.class);</span>
+<span class="nc" id="L395">            authnContextClassRef.setURI(authnContextClassRefValue);</span>
+<span class="nc" id="L396">            authnContext.setAuthnContextClassRef(authnContextClassRef);</span>
+
+<span class="nc" id="L398">            AuthenticatingAuthority authenticatingAuthority = buildSAMLObject(AuthenticatingAuthority.class);</span>
+<span class="nc" id="L399">            authenticatingAuthority.setURI(idpEntityID);</span>
+<span class="nc" id="L400">            authnContext.getAuthenticatingAuthorities().add(authenticatingAuthority);</span>
+<span class="nc" id="L401">            authnStatement.setAuthnContext(authnContext);</span>
+<span class="nc" id="L402">            assertion.getAuthnStatements().add(authnStatement);</span>
+
+<span class="nc" id="L404">            AttributeStatement attributeStatement = buildSAMLObject(AttributeStatement.class);</span>
+<span class="nc" id="L405">            List&lt;Attribute&gt; attributes = attributeStatement.getAttributes();</span>
+<span class="nc" id="L406">            Map&lt;String, List&lt;SAMLAttribute&gt;&gt; groupedSAMLAttributes = samlAttributes.stream().collect(Collectors.groupingBy(SAMLAttribute::getName));</span>
+<span class="nc" id="L407">            XSStringBuilder stringBuilder = (XSStringBuilder) XMLObjectProviderRegistrySupport.getBuilderFactory().getBuilder(XSString.TYPE_NAME);</span>
+
+<span class="nc" id="L409">            groupedSAMLAttributes.forEach((name, values) -&gt; {</span>
+<span class="nc" id="L410">                Attribute attribute = buildSAMLObject(Attribute.class);</span>
+<span class="nc" id="L411">                attribute.setName(name);</span>
+<span class="nc" id="L412">                attribute.setNameFormat(Attribute.URI_REFERENCE);</span>
+<span class="nc" id="L413">                attribute.getAttributeValues().addAll(values.stream().map(value -&gt; {</span>
+<span class="nc" id="L414">                    XSString stringValue = stringBuilder.buildObject(AttributeValue.DEFAULT_ELEMENT_NAME, XSString.TYPE_NAME);</span>
+<span class="nc" id="L415">                    stringValue.setValue(value.getValue());</span>
+<span class="nc" id="L416">                    return stringValue;</span>
+<span class="nc" id="L417">                }).toList());</span>
+<span class="nc" id="L418">                attributes.add(attribute);</span>
+<span class="nc" id="L419">            });</span>
+<span class="nc" id="L420">            assertion.getAttributeStatements().add(attributeStatement);</span>
+
+<span class="nc" id="L422">            this.signObject(assertion, this.signingCredential);</span>
+<span class="nc" id="L423">            response.getAssertions().add(assertion);</span>
+        }
+
+<span class="nc" id="L426">        this.signObject(response, this.signingCredential);</span>
+
+<span class="nc" id="L428">        Element element = XMLObjectSupport.marshall(response);</span>
+<span class="nc" id="L429">        String samlResponse = SerializeSupport.nodeToString(element);</span>
+
+<span class="nc" id="L431">        Map&lt;String, Object&gt; model = new HashMap&lt;&gt;();</span>
+//        model.put(&quot;action&quot;, acsLocation);
+<span class="nc" id="L433">        String encoded = EncodingUtils.samlEncode(samlResponse);</span>
+<span class="nc" id="L434">        model.put(&quot;SAMLResponse&quot;, encoded);</span>
+<span class="nc bnc" id="L435" title="All 2 branches missed.">        if (StringUtils.isNotEmpty(relayState)) {</span>
+<span class="nc" id="L436">            model.put(&quot;RelayState&quot;, EncodingUtils.toISO8859_1(StringEscapeUtils.escapeHtml4(relayState)));</span>
+        }
+
+<span class="nc" id="L439">        servletResponse.setContentType(&quot;text/html&quot;);</span>
+<span class="nc" id="L440">        servletResponse.setCharacterEncoding(UTF_8.name());</span>
+
+<span class="nc" id="L442">        servletResponse.setHeader(&quot;Cache-Control&quot;, &quot;no-cache, no-store, max-age=0, must-revalidate&quot;);</span>
+<span class="nc" id="L443">        servletResponse.setHeader(&quot;Pragma&quot;, &quot;no-cache&quot;);</span>
+<span class="nc" id="L444">        servletResponse.setHeader(&quot;Expires&quot;, &quot;0&quot;);</span>
+
+<span class="nc" id="L446">        StringWriter out = new StringWriter();</span>
+<span class="nc" id="L447">        velocityEngine.process(model, out);</span>
+<span class="nc" id="L448">        servletResponse.getWriter().write(out.toString());</span>
+<span class="nc" id="L449">    }</span>
+
+<span class="nc" id="L451">    @SneakyThrows</span>
+    @Override
+    public String metaData(String singleSignOnServiceURI, String name, String description, String logoURI) {
+<span class="nc" id="L454">        EntityDescriptor entityDescriptor = buildSAMLObject(EntityDescriptor.class);</span>
+<span class="nc" id="L455">        entityDescriptor.setEntityID(this.configuration.getIdentityProvider().getEntityId());</span>
+<span class="nc" id="L456">        entityDescriptor.setID(&quot;M&quot; + UUID.randomUUID());</span>
+<span class="nc" id="L457">        entityDescriptor.setValidUntil(Instant.now().plus(2 * 365, ChronoUnit.DAYS));</span>
+
+<span class="nc" id="L459">        IDPSSODescriptor idpssoDescriptor = buildSAMLObject(IDPSSODescriptor.class);</span>
+
+        // --- Extensions / UIInfo (unchanged) ---
+<span class="nc" id="L462">        Extensions extensions = buildSAMLObject(Extensions.class);</span>
+<span class="nc" id="L463">        UIInfo uiInfo = buildSAMLObject(UIInfo.class);</span>
+<span class="nc" id="L464">        List.of(&quot;en&quot;, &quot;nl&quot;).forEach(lang -&gt; {</span>
+<span class="nc" id="L465">            Description newDescription = buildSAMLObject(Description.class);</span>
+<span class="nc" id="L466">            newDescription.setValue(description);</span>
+<span class="nc" id="L467">            newDescription.setXMLLang(lang);</span>
+<span class="nc" id="L468">            uiInfo.getDescriptions().add(newDescription);</span>
+
+<span class="nc" id="L470">            DisplayName newDisplayName = buildSAMLObject(DisplayName.class);</span>
+<span class="nc" id="L471">            newDisplayName.setValue(name); // FIX: was using description for display name</span>
+<span class="nc" id="L472">            newDisplayName.setXMLLang(lang);</span>
+<span class="nc" id="L473">            uiInfo.getDisplayNames().add(newDisplayName);</span>
+<span class="nc" id="L474">        });</span>
+
+<span class="nc" id="L476">        Logo logo = buildSAMLObject(Logo.class);</span>
+<span class="nc" id="L477">        logo.setHeight(160);</span>
+<span class="nc" id="L478">        logo.setWidth(200);</span>
+<span class="nc" id="L479">        logo.setURI(logoURI);</span>
+<span class="nc" id="L480">        uiInfo.getLogos().add(logo);</span>
+
+<span class="nc" id="L482">        extensions.getUnknownXMLObjects().add(uiInfo);</span>
+<span class="nc" id="L483">        idpssoDescriptor.setExtensions(extensions);</span>
+
+        // --- NameID Formats: all 3 ---
+<span class="nc" id="L486">        NameIDFormat emailNameIDFormat = buildSAMLObject(NameIDFormat.class);</span>
+<span class="nc" id="L487">        emailNameIDFormat.setURI(&quot;urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress&quot;);</span>
+<span class="nc" id="L488">        idpssoDescriptor.getNameIDFormats().add(emailNameIDFormat);</span>
+
+<span class="nc" id="L490">        NameIDFormat persistentNameIDFormat = buildSAMLObject(NameIDFormat.class);</span>
+<span class="nc" id="L491">        persistentNameIDFormat.setURI(NameIDType.PERSISTENT);</span>
+<span class="nc" id="L492">        idpssoDescriptor.getNameIDFormats().add(persistentNameIDFormat);</span>
+
+<span class="nc" id="L494">        NameIDFormat transientNameIDFormat = buildSAMLObject(NameIDFormat.class);</span>
+<span class="nc" id="L495">        transientNameIDFormat.setURI(NameIDType.TRANSIENT);</span>
+<span class="nc" id="L496">        idpssoDescriptor.getNameIDFormats().add(transientNameIDFormat);</span>
+
+<span class="nc" id="L498">        idpssoDescriptor.addSupportedProtocol(SAML20P_NS);</span>
+
+        // --- SSO Services: both REDIRECT and POST ---
+<span class="nc" id="L501">        SingleSignOnService ssoRedirect = buildSAMLObject(SingleSignOnService.class);</span>
+<span class="nc" id="L502">        ssoRedirect.setLocation(singleSignOnServiceURI);</span>
+<span class="nc" id="L503">        ssoRedirect.setBinding(SAMLConstants.SAML2_REDIRECT_BINDING_URI);</span>
+<span class="nc" id="L504">        idpssoDescriptor.getSingleSignOnServices().add(ssoRedirect);</span>
+
+<span class="nc" id="L506">        SingleSignOnService ssoPost = buildSAMLObject(SingleSignOnService.class);</span>
+<span class="nc" id="L507">        ssoPost.setLocation(singleSignOnServiceURI);</span>
+<span class="nc" id="L508">        ssoPost.setBinding(SAML2_POST_BINDING_URI);</span>
+<span class="nc" id="L509">        idpssoDescriptor.getSingleSignOnServices().add(ssoPost);</span>
+
+        // --- Key Descriptor (unchanged) ---
+<span class="nc" id="L512">        X509KeyInfoGeneratorFactory keyInfoGeneratorFactory = new X509KeyInfoGeneratorFactory();</span>
+<span class="nc" id="L513">        keyInfoGeneratorFactory.setEmitEntityCertificate(true);</span>
+<span class="nc" id="L514">        KeyInfoGenerator keyInfoGenerator = keyInfoGeneratorFactory.newInstance();</span>
+
+<span class="nc" id="L516">        KeyDescriptor encKeyDescriptor = buildSAMLObject(KeyDescriptor.class);</span>
+<span class="nc" id="L517">        encKeyDescriptor.setUse(UsageType.SIGNING);</span>
+<span class="nc" id="L518">        encKeyDescriptor.setKeyInfo(keyInfoGenerator.generate(this.signingCredential));</span>
+<span class="nc" id="L519">        idpssoDescriptor.getKeyDescriptors().add(encKeyDescriptor);</span>
+
+<span class="nc" id="L521">        entityDescriptor.getRoleDescriptors().add(idpssoDescriptor);</span>
+
+        // --- Organization (unchanged) ---
+<span class="nc" id="L524">        Organization organization = buildSAMLObject(Organization.class);</span>
+<span class="nc" id="L525">        List.of(&quot;en&quot;, &quot;nl&quot;).forEach(lang -&gt; {</span>
+<span class="nc" id="L526">            OrganizationName organizationName = buildSAMLObject(OrganizationName.class);</span>
+<span class="nc" id="L527">            organizationName.setValue(name);</span>
+<span class="nc" id="L528">            organizationName.setXMLLang(lang);</span>
+<span class="nc" id="L529">            organization.getOrganizationNames().add(organizationName);</span>
+
+<span class="nc" id="L531">            OrganizationDisplayName organizationDisplayName = buildSAMLObject(OrganizationDisplayName.class);</span>
+<span class="nc" id="L532">            organizationDisplayName.setValue(name);</span>
+<span class="nc" id="L533">            organizationDisplayName.setXMLLang(lang);</span>
+<span class="nc" id="L534">            organization.getDisplayNames().add(organizationDisplayName);</span>
+
+<span class="nc" id="L536">            OrganizationURL organizationURL = buildSAMLObject(OrganizationURL.class);</span>
+<span class="nc bnc" id="L537" title="All 2 branches missed.">            organizationURL.setURI(&quot;https://www.surf.nl/&quot; + (lang.equals(&quot;en&quot;) ? &quot;en&quot; : &quot;&quot;));</span>
+<span class="nc" id="L538">            organizationURL.setXMLLang(lang);</span>
+<span class="nc" id="L539">            organization.getURLs().add(organizationURL);</span>
+<span class="nc" id="L540">        });</span>
+<span class="nc" id="L541">        entityDescriptor.setOrganization(organization);</span>
+
+<span class="nc" id="L543">        this.signObject(entityDescriptor, this.signingCredential);</span>
+
+<span class="nc" id="L545">        Element element = XMLObjectSupport.marshall(entityDescriptor);</span>
+<span class="nc" id="L546">        return SerializeSupport.nodeToString(element);</span>
+    }
+
+//    @SneakyThrows
+//    @Override
+//    public SAMLServiceProvider resolveSigningCredential(SAMLServiceProvider serviceProvider) {
+//        try {
+//            String xml = IOUtils.toString(URI.create(serviceProvider.getMetaDataUrl()).toURL(), Charset.defaultCharset());
+//            EntityDescriptor entityDescriptor = (EntityDescriptor) this.parseXMLObject(xml, false, false);
+//            String acsLocation = entityDescriptor.getSPSSODescriptor(SAML20P_NS).getAssertionConsumerServices().get(0).getLocation();
+//            serviceProvider.setAcsLocation(acsLocation);
+//
+//            KeyDescriptor keyDescriptor = entityDescriptor.getSPSSODescriptor(SAML20P_NS)
+//                    .getKeyDescriptors().stream().filter(kd -&gt; kd.getUse().getValue().equals(UsageType.SIGNING.getValue()))
+//                    .findFirst().orElseThrow(IllegalArgumentException::new);
+//            X509Certificate x509Certificate = keyDescriptor.getKeyInfo().getX509Datas().get(0).getX509Certificates().get(0);
+//
+//            byte[] certBytes = X509Utilities.getDER(x509Certificate.getValue());
+//            java.security.cert.X509Certificate certificate = X509Utilities.getCertificate(certBytes);
+//
+//            Credential signingCredential = new BasicX509Credential(certificate);
+//            serviceProvider.setCredential(signingCredential);
+//
+//            return serviceProvider;
+//        } catch (RuntimeException | IOException e) {
+//            LOG.error(&quot;Error in resolving MetaData for metaData URL:{}&quot;, serviceProvider.getMetaDataUrl(), e);
+//            return null;
+//        }
+//    }
+
+//    @SneakyThrows
+//    @Override
+//    public String serviceProviderMetaData(SAMLServiceProvider serviceProvider) {
+//        EntityDescriptor entityDescriptor = buildSAMLObject(EntityDescriptor.class);
+//        entityDescriptor.setEntityID(serviceProvider.getEntityId());
+//        entityDescriptor.setID(&quot;M&quot; + UUID.randomUUID());
+//        entityDescriptor.setValidUntil(Instant.now().plus(10 * 365, ChronoUnit.DAYS));
+//
+//        SPSSODescriptor spssoDescriptor = buildSAMLObject(SPSSODescriptor.class);
+//
+//        NameIDFormat nameIDFormat = buildSAMLObject(NameIDFormat.class);
+//        nameIDFormat.setURI(NameIDType.PERSISTENT);
+//        spssoDescriptor.getNameIDFormats().add(nameIDFormat);
+//
+//        spssoDescriptor.addSupportedProtocol(SAML20P_NS);
+//
+//        AssertionConsumerService assertionConsumerService = buildSAMLObject(AssertionConsumerService.class);
+//        assertionConsumerService.setLocation(serviceProvider.getAcsLocation());
+//        assertionConsumerService.setBinding(SAML2_POST_BINDING_URI);
+//
+//        spssoDescriptor.getAssertionConsumerServices().add(assertionConsumerService);
+//
+//        X509KeyInfoGeneratorFactory keyInfoGeneratorFactory = new X509KeyInfoGeneratorFactory();
+//        keyInfoGeneratorFactory.setEmitEntityCertificate(true);
+//        KeyInfoGenerator keyInfoGenerator = keyInfoGeneratorFactory.newInstance();
+//
+//        KeyDescriptor encKeyDescriptor = buildSAMLObject(KeyDescriptor.class);
+//        encKeyDescriptor.setUse(UsageType.SIGNING);
+//
+//        encKeyDescriptor.setKeyInfo(keyInfoGenerator.generate(serviceProvider.getCredential()));
+//
+//        spssoDescriptor.getKeyDescriptors().add(encKeyDescriptor);
+//
+//        entityDescriptor.getRoleDescriptors().add(spssoDescriptor);
+//        this.signObject(entityDescriptor, serviceProvider.getCredential());
+//
+//        Element element = XMLObjectSupport.marshall(entityDescriptor);
+//        return SerializeSupport.nodeToString(element);
+//    }
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

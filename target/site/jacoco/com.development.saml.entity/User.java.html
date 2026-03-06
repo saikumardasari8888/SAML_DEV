@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>User.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Custom_SAML_Developement</a> &gt; <a href="index.source.html" class="el_package">com.development.saml.entity</a> &gt; <span class="el_source">User.java</span></div><h1>User.java</h1><pre class="source lang-java linenums">package com.development.saml.entity;
+
+
+import jakarta.persistence.*;
+import lombok.*;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = &quot;users&quot;)
+@Getter @Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class User {
+
+    // ------------------------------------------------------------------
+    // Primary Key
+    // ------------------------------------------------------------------
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    // ------------------------------------------------------------------
+    // Core credentials — used by CustomAuthenticationProvider.authenticate()
+    // ------------------------------------------------------------------
+    @Column(nullable = false, unique = true, length = 100)
+    private String username;                    // login identifier
+
+    @Column(nullable = false)
+    private String passwordHash;                // BCrypt hashed password
+
+    // ------------------------------------------------------------------
+    // SAML NameID — sent as the subject in samlService.sendResponse()
+    // Use email as NameID (NameIDType.PERSISTENT)
+    // ------------------------------------------------------------------
+    @Column(nullable = false, unique = true, length = 150)
+    private String email;
+
+    // ------------------------------------------------------------------
+    // SAML Attributes — mapped in buildSAMLAttributes()
+    // new SAMLAttribute(&quot;firstName&quot;, user.getFirstName()) etc.
+    // ------------------------------------------------------------------
+    @Column(length = 100)
+    private String firstName;
+
+    @Column(length = 100)
+    private String lastName;
+
+    @Column(length = 20)
+    private String phoneNumber;
+
+    @Column(length = 10)
+    private String locale;                      // e.g. &quot;en&quot;, &quot;de&quot; — sent as SAML attribute
+
+    @Column(length = 255)
+    private String department;                  // sent as SAML attribute
+
+    @Column(length = 255)
+    private String jobTitle;                    // sent as SAML attribute
+
+    // ------------------------------------------------------------------
+    // Account state — checked inside CustomAuthenticationProvider
+    // Throw AuthenticationException if any of these block login
+    // ------------------------------------------------------------------
+    @Column(nullable = false)
+    private boolean enabled = true;             // false → account disabled
+
+    @Column(nullable = false)
+    private boolean accountLocked = false;      // true → locked out
+
+    @Column(nullable = false)
+    private boolean credentialsExpired = false; // true → force password reset
+
+    @Column(nullable = false)
+    private boolean accountExpired = false;     // true → account past expiry date
+
+    @Column
+    private LocalDateTime accountExpiryDate;    // null = never expires
+
+    // ------------------------------------------------------------------
+    // Failed login tracking — used for lockout logic in auth provider
+    // ------------------------------------------------------------------
+    @Column(nullable = false)
+    private int failedLoginAttempts = 0;        // increment on bad password
+
+    @Column
+    private LocalDateTime lastFailedLogin;      // timestamp of last failure
+
+    @Column
+    private LocalDateTime lockedUntil;          // null = permanently locked
+
+    // ------------------------------------------------------------------
+    // Session / SAML tracking
+    // ------------------------------------------------------------------
+    @Column
+    private LocalDateTime lastLogin;            // update on every successful SSO
+
+    @Column(length = 255)
+    private String lastSamlRequestId;           // store authnRequest.getID() per login
+
+    @Column(length = 255)
+    private String lastSpEntityId;              // which SP last authenticated this user
+
+    private boolean locked;
+
+    // ------------------------------------------------------------------
+    // Roles — sent as multi-value SAML attribute &quot;role&quot;
+    // user.getRoles().forEach(r -&gt; attrs.add(new SAMLAttribute(&quot;role&quot;, r.getName())))
+    // ------------------------------------------------------------------
+    @ManyToMany(fetch = FetchType.EAGER)
+    @JoinTable(
+            name = &quot;user_roles&quot;,
+            joinColumns        = @JoinColumn(name = &quot;user_id&quot;),
+            inverseJoinColumns = @JoinColumn(name = &quot;role_id&quot;)
+    )
+    @Builder.Default
+    private List&lt;Role&gt; roles = new ArrayList&lt;&gt;();
+
+    // ------------------------------------------------------------------
+    // Extra dynamic attributes — sent as arbitrary SAML attributes
+    // user.getAttributes().forEach(a -&gt; attrs.add(new SAMLAttribute(a.getName(), a.getValue())))
+    // ------------------------------------------------------------------
+    @OneToMany(mappedBy = &quot;user&quot;, cascade = CascadeType.ALL, orphanRemoval = true)
+    @Builder.Default
+    private List&lt;UserAttribute&gt; attributes = new ArrayList&lt;&gt;();
+
+    // ------------------------------------------------------------------
+    // Audit
+    // ------------------------------------------------------------------
+    @CreationTimestamp
+    @Column(updatable = false)
+    private LocalDateTime createdAt;
+
+    @UpdateTimestamp
+    private LocalDateTime updatedAt;
+
+    // ------------------------------------------------------------------
+    // Convenience helpers used inside CustomAuthenticationProvider
+    // ------------------------------------------------------------------
+    public boolean isLoginAllowed() {
+<span class="nc bnc" id="L146" title="All 10 branches missed.">        return enabled</span>
+                &amp;&amp; !accountLocked
+                &amp;&amp; !credentialsExpired
+                &amp;&amp; !accountExpired
+<span class="nc bnc" id="L150" title="All 4 branches missed.">                &amp;&amp; (accountExpiryDate == null || accountExpiryDate.isAfter(LocalDateTime.now()))</span>
+<span class="nc bnc" id="L151" title="All 2 branches missed.">                &amp;&amp; (lockedUntil == null || lockedUntil.isBefore(LocalDateTime.now()));</span>
+    }
+
+    public String getFullName() {
+<span class="nc" id="L155">        return firstName + &quot; &quot; + lastName;</span>
+    }
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

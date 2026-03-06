@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SAMLIdPController.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Custom_SAML_Developement</a> &gt; <a href="index.source.html" class="el_package">com.development.saml.controller</a> &gt; <span class="el_source">SAMLIdPController.java</span></div><h1>SAMLIdPController.java</h1><pre class="source lang-java linenums">package com.development.saml.controller;
+
+
+import com.development.saml.config.CustomAuthenticationProvider;
+import com.development.saml.model.AuthenticatedUser;
+import com.development.saml.model.SAMLAttribute;
+import com.development.saml.model.SAMLStatus;
+import com.development.saml.service.DefaultSAMLService;
+import com.development.saml.service.SAMLService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.Data;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.opensaml.saml.saml2.core.AuthnRequest;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.web.bind.annotation.*;
+
+
+import java.util.ArrayList;
+import java.util.List;
+
+<span class="nc" id="L25">@Slf4j</span>
+@Controller
+@RequestMapping(&quot;/saml/idp&quot;)
+@RequiredArgsConstructor
+public class SAMLIdPController {
+
+    private final SAMLService samlService;
+    private final CustomAuthenticationProvider authProvider;
+    @GetMapping(&quot;/sso&quot;)
+    public String receiveSSOAndShowLogin(
+            @RequestParam(&quot;SAMLRequest&quot;) String samlRequest,
+            @RequestParam(value = &quot;RelayState&quot;, required = false) String relayState,
+            HttpServletRequest request,
+            Model model) {
+<span class="nc" id="L39">        AuthnRequest authnRequest = samlService.parseAuthnRequest(samlRequest, true, true);</span>
+<span class="nc" id="L40">        log.info(&quot;AuthnRequest received from SP={}, requestId={}&quot;,</span>
+<span class="nc" id="L41">                authnRequest.getIssuer().getValue(), authnRequest.getID());</span>
+<span class="nc" id="L42">        request.getSession().setAttribute(&quot;samlRequestId&quot;,  authnRequest.getID());</span>
+<span class="nc" id="L43">        request.getSession().setAttribute(&quot;samlSpEntityId&quot;, authnRequest.getIssuer().getValue());</span>
+<span class="nc" id="L44">        request.getSession().setAttribute(&quot;samlRelayState&quot;, relayState);</span>
+<span class="nc" id="L45">        request.getSession().setAttribute(&quot;forceAuthn&quot;,     authnRequest.isForceAuthn());</span>
+<span class="nc" id="L46">        model.addAttribute(&quot;loginRequest&quot;, new LoginRequest());</span>
+<span class="nc" id="L47">        model.addAttribute(&quot;spName&quot;, authnRequest.getIssuer().getValue());</span>
+<span class="nc" id="L48">        return &quot;saml-login&quot;;   // → templates/saml-login.html</span>
+    }
+
+    @PostMapping(&quot;/sso/login&quot;)
+    public void processLogin(
+            @ModelAttribute LoginRequest loginRequest,
+            HttpServletRequest request,
+            HttpServletResponse response) throws Exception {
+
+        // Recover context from session
+<span class="nc" id="L58">        String inResponseTo = (String) request.getSession().getAttribute(&quot;samlRequestId&quot;);</span>
+<span class="nc" id="L59">        String spEntityId   = (String) request.getSession().getAttribute(&quot;samlSpEntityId&quot;);</span>
+<span class="nc" id="L60">        String relayState   = (String) request.getSession().getAttribute(&quot;samlRelayState&quot;);</span>
+
+        try {
+<span class="nc" id="L63">            AuthenticatedUser user = authProvider.authenticate(</span>
+<span class="nc" id="L64">                    loginRequest.getUsername(),</span>
+<span class="nc" id="L65">                    loginRequest.getPassword()</span>
+            );
+
+<span class="nc" id="L68">            log.info(&quot;Authentication SUCCESS for user={}, sp={}&quot;, user.getUsername(), spEntityId);</span>
+
+<span class="nc" id="L70">            List&lt;SAMLAttribute&gt; samlAttributes = buildSAMLAttributes(user);</span>
+
+<span class="nc" id="L72">            samlService.sendResponse(</span>
+                    spEntityId,
+                    inResponseTo,
+<span class="nc" id="L75">                    user.getEmail(),</span>
+                    SAMLStatus.SUCCESS,
+                    relayState,
+                    null,
+                    DefaultSAMLService.authnContextClassRefPassword,
+                    samlAttributes,
+                    response
+            );
+
+<span class="nc" id="L84">        } catch (Throwable ex) {</span>
+
+<span class="nc" id="L86">            log.warn(&quot;Authentication FAILED for user={}, reason={}&quot;, loginRequest.getUsername(), ex.getMessage());</span>
+
+            // Send failure SAML Response back to SP
+<span class="nc" id="L89">            samlService.sendResponse(</span>
+                    spEntityId,
+                    inResponseTo,
+                    null,
+                    SAMLStatus.NO_AUTHN_CONTEXT,
+                    relayState,
+<span class="nc" id="L95">                    ex.getMessage(),</span>
+                    DefaultSAMLService.authnContextClassRefUnspecified,
+<span class="nc" id="L97">                    List.of(),</span>
+                    response
+            );
+<span class="nc" id="L100">        }</span>
+<span class="nc" id="L101">    }</span>
+
+    @GetMapping(value = &quot;/metadata&quot;, produces = MediaType.APPLICATION_XML_VALUE)
+    @ResponseBody
+    public String idpMetadata(
+            @RequestParam(value = &quot;ssoUrl&quot;,
+                    defaultValue = &quot;https://your-idp.example.com/saml/idp/sso&quot;)  String ssoUrl,
+            @RequestParam(value = &quot;name&quot;,
+                    defaultValue = &quot;My Custom IdP&quot;)                               String name,
+            @RequestParam(value = &quot;description&quot;,
+                    defaultValue = &quot;My Custom Identity Provider&quot;)                 String description,
+            @RequestParam(value = &quot;logoUri&quot;,
+                    defaultValue = &quot;https://your-idp.example.com/logo.png&quot;)       String logoUri) {
+
+<span class="nc" id="L115">        return samlService.metaData(ssoUrl, name, description, logoUri);</span>
+    }
+
+    private List&lt;SAMLAttribute&gt; buildSAMLAttributes(AuthenticatedUser user) {
+<span class="nc" id="L119">        List&lt;SAMLAttribute&gt; attrs = new ArrayList&lt;&gt;();</span>
+
+<span class="nc" id="L121">        attrs.add(new SAMLAttribute(&quot;email&quot;,     user.getEmail()));</span>
+<span class="nc" id="L122">        attrs.add(new SAMLAttribute(&quot;firstName&quot;, user.getFirstName()));</span>
+<span class="nc" id="L123">        attrs.add(new SAMLAttribute(&quot;lastName&quot;,  user.getLastName()));</span>
+<span class="nc" id="L124">        attrs.add(new SAMLAttribute(&quot;username&quot;,  user.getUsername()));</span>
+<span class="nc bnc" id="L125" title="All 2 branches missed.">        if (user.getRoles() != null) {</span>
+<span class="nc" id="L126">            user.getRoles().forEach(role -&gt;</span>
+<span class="nc" id="L127">                    attrs.add(new SAMLAttribute(&quot;role&quot;, role.getName())));</span>
+        }
+<span class="nc bnc" id="L129" title="All 2 branches missed.">        if (user.getExtraAttributes() != null) {</span>
+<span class="nc" id="L130">            user.getExtraAttributes().forEach((k, v) -&gt;</span>
+<span class="nc" id="L131">                    attrs.add(new SAMLAttribute(k, v)));</span>
+        }
+<span class="nc" id="L133">        return attrs;</span>
+    }
+
+
+    @Data
+    public static class LoginRequest {
+        private String username;
+        private String password;
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

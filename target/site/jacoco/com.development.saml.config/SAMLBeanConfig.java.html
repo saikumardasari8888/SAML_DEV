@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SAMLBeanConfig.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Custom_SAML_Developement</a> &gt; <a href="index.source.html" class="el_package">com.development.saml.config</a> &gt; <span class="el_source">SAMLBeanConfig.java</span></div><h1>SAMLBeanConfig.java</h1><pre class="source lang-java linenums">package com.development.saml.config;
+
+import com.development.saml.model.SAMLConfiguration;
+import com.development.saml.model.SAMLIdentityProvider;
+//import com.development.saml.model.SAMLServiceProvider;
+import com.development.saml.service.DefaultSAMLService;
+import com.development.saml.service.SAMLService;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+import java.util.List;
+
+
+@Configuration
+<span class="nc" id="L18">public class SAMLBeanConfig {</span>
+
+    @Value(&quot;${saml.idp.certificate}&quot;)  private String idpCertificate;
+    @Value(&quot;${saml.idp.private-key}&quot;)  private String idpPrivateKey;
+    @Value(&quot;${saml.idp.entity-id}&quot;)    private String idpEntityId;
+
+    @Value(&quot;${saml.sp.entity-id}&quot;)     private String spEntityId;
+    @Value(&quot;${saml.sp.metadata-url}&quot;)  private String spMetadataUrl;
+
+    @Bean
+    public SAMLService samlService() {
+        // IdP = your app, using your own cert+key
+<span class="nc" id="L30">        SAMLIdentityProvider idp = new SAMLIdentityProvider(</span>
+                idpCertificate, idpPrivateKey, idpEntityId);
+
+        // SP = the application your users are trying to access
+//        SAMLServiceProvider sp = new SAMLServiceProvider(spEntityId, spMetadataUrl);
+
+<span class="nc" id="L36">        SAMLConfiguration config = new SAMLConfiguration(idp, true, true);</span>
+<span class="nc" id="L37">        return new DefaultSAMLService(config);</span>
+    }
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+<span class="nc" id="L42">        return PasswordEncoderFactories.createDelegatingPasswordEncoder();</span>
+    }
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>
